@@ -50,7 +50,7 @@ input{width:100%;min-height:48px;border-radius:8px;border:1px solid var(--line);
 .full{width:100%;margin-top:10px}
 .msg{font-size:13px;margin:8px 0 0;min-height:1.4em}
 #web{position:relative}
-#offline{position:absolute;inset:-6px;z-index:3;background:var(--bg);display:flex;flex-direction:column;align-items:center;padding:120px 20px;text-align:center;gap:10px}
+#offline{position:absolute;inset:-6px;z-index:3;background:var(--bg);display:flex;flex-direction:column;align-items:center;padding:60px 20px;text-align:center;gap:10px}
 dialog{width:min(408px,calc(100% - 24px));border:1px solid var(--line);border-radius:12px;background:var(--face);color:var(--ink);padding:18px}
 dialog::backdrop{background:rgba(0,0,0,.6)}
 dialog h3{margin:0 0 6px;font-size:17px}
@@ -107,6 +107,16 @@ dialog .g .primary{background:var(--ink);color:var(--bg)}
   <label>Kata sandi AP (minimal 8 karakter)<input id="apPass" type="password" maxlength="63" autocomplete="new-password" placeholder="Bawaan: 12345678"></label>
   <button class="full" id="saveAp">Simpan AP</button>
   <p class="msg" id="aS" role="status"></p>
+  <h2>Update program (OTA)</h2>
+  <div class="sub" id="otaS">Buat kata sandi OTA untuk mengaktifkan update tanpa kabel.</div>
+  <label id="otaOldL" hidden>Kata sandi OTA lama<input id="otaOld" type="password" maxlength="63" autocomplete="off"></label>
+  <label>Kata sandi OTA baru (minimal 8 karakter)<input id="otaNew" type="password" maxlength="63" autocomplete="new-password"></label>
+  <button class="full" id="otaSave">Simpan kata sandi OTA</button>
+  <p class="msg" id="otaM" role="status"></p>
+  <label>Kata sandi OTA<input id="otaPw" type="password" maxlength="63" autocomplete="off"></label>
+  <label id="otaFileL">Berkas program (CookScale.ino.bin)<input id="otaFile" type="file" accept=".bin"></label>
+  <button class="full" id="otaUp">Unggah program</button>
+  <p class="msg" id="otaP" role="status"></p>
 </section>
 <div id="offline" hidden><h1 id="offT">Menghubungkan</h1><div class="sub" id="offS"></div><button class="primary" id="offB">Coba lagi</button></div>
 </main>
@@ -150,6 +160,7 @@ function render(){
  all('[data-u]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.u==D.u));
  const lk=D.items.join();if(lk!==listKey){listKey=lk;const it=D.items;$('list').innerHTML=it.length?it.map((g,i)=>`<li><span>Bahan ${i+1}</span><strong>${nf(g,0)} g</strong></li>`).join('')+`<li><span>Total</span><strong>${nf(it.reduce((a,c)=>a+c,0),0)} g</strong></li>`:'<li class="empty">Tekan Tare setelah menimbang bahan untuk mencatatnya.</li>'}
  const nk=JSON.stringify(D.nets);if(nk!==netsKey){netsKey=nk;netList()}
+ $('otaOldL').hidden=!D.ota;$('otaS').textContent=D.ota?'OTA aktif. Isi kata sandi lama untuk menggantinya.':'Buat kata sandi OTA untuk mengaktifkan update tanpa kabel.';
  if(!filled){filled=true;$('apName').value=D.ap;$('vMax').value=D.vmax.toFixed(2);$('vMin').value=D.vmin.toFixed(2)}
  /* suara: hanya bacakan kejadian baru */
  if(seen){if(D.sc!=seen.sc){const f=fmt(D.sw);setTimeout(()=>say((D.sw<0?'minus ':'')+f[0].replace('-','')+' '+f[1]),380)}
@@ -159,7 +170,7 @@ function render(){
 function netList(){const u=$('nets');u.textContent='';if(!D.nets.length){u.innerHTML='<li class="empty">Belum ada WiFi tersimpan.</li>';return}
  D.nets.forEach((n,i)=>{const li=document.createElement('li'),t=document.createElement('span'),b=document.createElement('button');t.textContent=n;b.className='link';b.textContent='Hapus';b.onclick=()=>cmd('delnet',{i});li.append(t,b);u.append(li)})}
 async function poll(){
- if(!document.hidden){const a=new AbortController(),to=setTimeout(()=>a.abort(),2000);
+ if(!document.hidden&&!uploading){const a=new AbortController(),to=setTimeout(()=>a.abort(),2000);
   try{const r=await fetch('/data',{signal:a.signal,cache:'no-store'});D=await r.json();fails=0;render()}
   catch(e){if(++fails>2){seen=null;if(!D||!D.sl)offline('Terputus dari timbangan','Pastikan timbangan menyala dan HP di WiFi yang sama.',true)}}
   clearTimeout(to)}
@@ -185,6 +196,16 @@ $('addNet').onclick=async()=>{const[ok,m]=await cmd('addnet',{s:$('ssid').value.
 $('saveAp').onclick=async()=>{const[ok,m]=await cmd('ap',{s:$('apName').value.trim(),p:$('apPass').value});if(ok)$('apPass').value='';$('aS').textContent=m};
 $('saveV').onclick=async()=>{const[ok,m]=await cmd('volt',{m:$('vMeas').value,hi:$('vMax').value,lo:$('vMin').value});if(ok)$('vMeas').value='';$('vS').textContent=m};
 $('resetV').onclick=async()=>{const[ok,m]=await cmd('vreset');if(ok){$('vMax').value='4.20';$('vMin').value='3.30';$('vMeas').value=''}$('vS').textContent=m};
+$('otaSave').onclick=async()=>{const[ok,m]=await cmd('otapass',{o:$('otaOld').value,p:$('otaNew').value});if(ok)$('otaOld').value=$('otaNew').value='';$('otaM').textContent=m};
+let uploading=false;
+$('otaUp').onclick=()=>{const m=t=>$('otaP').textContent=t,f=$('otaFile').files[0],pw=$('otaPw').value;
+ if(uploading)return;if(!pw)return m('Isi kata sandi OTA.');if(!f)return m('Pilih berkas .bin dulu.');
+ if(!/^[!-~]+$/.test(pw))return m('Kata sandi OTA salah.');
+ const x=new XMLHttpRequest(),d=new FormData();d.append('f',f,'firmware.bin');uploading=true;
+ x.open('POST','/update');x.setRequestHeader('Authorization','Basic '+btoa('ota:'+pw));
+ x.upload.onprogress=e=>{if(e.lengthComputable)m('Mengunggah '+Math.round(e.loaded/e.total*100)+'%. Jangan matikan timbangan.')};
+ x.onload=()=>{uploading=false;m(x.responseText)};x.onerror=()=>{uploading=false;m('Unggahan terputus. Coba lagi.')};
+ m('Mengunggah. Jangan matikan timbangan.');x.send(d)};
 const view=set=>{$('home').hidden=set;$('settings').hidden=!set;step=0;filled=false;cal();scrollTo(0,0)};
 $('gear').onclick=()=>view(true);$('back').onclick=()=>view(false);
 cal();offline('Menghubungkan','Mengambil data dari timbangan.',false);poll();
@@ -196,6 +217,13 @@ offline=(title,sub,btn)=>{
   return webOffline(w?'Mencari CookScale':'WiFi belum tersambung',w?'Pastikan timbangan menyala dan HP di WiFi yang sama, atau tersambung ke WiFi CookScale.':'Nyalakan WiFi lalu sambungkan ke WiFi rumah atau CookScale.',true)}
  webOffline(title,sub,btn)};
 $('offB').onclick=()=>Android.rescan();
+$('offline').insertAdjacentHTML('beforeend','<div id="man" style="width:100%;max-width:300px;margin-top:18px"><div class="sub" id="myIp"></div><label>Alamat timbangan<input id="manIp" inputmode="decimal" value="192.168.1.200"></label><button class="full" id="manB">Sambungkan ke alamat ini</button><p class="msg" id="manS" role="status"></p></div>');
+$('manB').onclick=()=>Android.connectTo($('manIp').value.trim().replace(/,/g,'.'));
+window.__note=t=>$('manS').textContent=t;
+setInterval(()=>{$('man').hidden=!Android.searching();const ip=Android.phoneIp();$('myIp').textContent=ip?'IP HP: '+ip:'HP belum tersambung WiFi'},1000);
 offline('Mencari CookScale','',true);
+/* update program: berkas dipilih dan dikirim oleh Android */
+$('otaFileL').hidden=true;$('otaUp').textContent='Pilih berkas dan unggah';
+$('otaUp').onclick=()=>{const pw=$('otaPw').value;if(!pw){$('otaP').textContent='Isi kata sandi OTA.';return}Android.pickFirmware(pw)};
 </script>
 </body></html>

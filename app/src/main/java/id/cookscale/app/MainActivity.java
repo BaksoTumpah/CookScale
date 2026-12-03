@@ -2,13 +2,16 @@ package id.cookscale.app;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Bundle;
+import android.util.Base64;
 import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -49,6 +52,9 @@ public class MainActivity extends Activity {
     private volatile String host;        // alamat timbangan yang sedang dipakai
     private volatile boolean scanning;
     private volatile int fails;
+    private static final int PICK_FIRMWARE = 7;
+    private String otaPassword;
+    private volatile boolean uploading;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -157,7 +163,7 @@ public class MainActivity extends Activity {
                 if (prefix != null) first.add(prefix + "200");
                 first.add("192.168.1.200");
                 for (String ip : first) {
-                    if (isCookScale(net, ip, 1500)) { found(ip); return; }
+                    if (isCookScale(net, ip, 2500)) { found(ip); return; }
                 }
                 // 2) periksa seluruh jaringan
                 if (prefix == null) return;
@@ -166,7 +172,7 @@ public class MainActivity extends Activity {
                 for (int i = 1; i < 255; i++) {
                     String ip = prefix + i;
                     pool.execute(() -> {
-                        if (hit.get() == null && isCookScale(net, ip, 900)) hit.compareAndSet(null, ip);
+                        if (hit.get() == null && isCookScale(net, ip, 1500)) hit.compareAndSet(null, ip);
                     });
                 }
                 pool.shutdown();
@@ -191,6 +197,96 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void note(String text) {
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript("window.__note(" + JSONObject.quote(text) + ")", null);
+        });
+    }
+
+    // ---------- Update program (OTA) ----------
+    private void otaNote(String text) {
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript("document.getElementById('otaP').textContent=" + JSONObject.quote(text), null);
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_FIRMWARE) return;
+        String password = otaPassword;
+        otaPassword = null;
+        if (result != RESULT_OK || data == null || data.getData() == null || password == null) return;
+        Uri file = data.getData();
+        uploading = true;
+        web.evaluateJavascript("uploading=true", null);
+        io.execute(() -> {
+            try {
+                upload(file, password);
+            } catch (Exception e) {
+                otaNote("Unggahan terputus. Coba lagi.");
+            } finally {
+                uploading = false;
+                runOnUiThread(() -> { if (web != null) web.evaluateJavascript("uploading=false", null); });
+            }
+        });
+    }
+
+    private void upload(Uri file, String password) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (InputStream in = getContentResolver().openInputStream(file)) {
+            if (in == null) throw new IOException("berkas");
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bytes.write(buf, 0, n);
+                if (bytes.size() > 2_000_000) { otaNote("Berkas terlalu besar."); return; }
+            }
+        }
+        Network net = wifi();
+        String ip = host;
+        if (net == null || ip == null) { otaNote("Timbangan belum tersambung."); return; }
+        byte[] body = bytes.toByteArray();
+        String edge = "----CookScale" + System.currentTimeMillis();
+        byte[] head = ("--" + edge + "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"firmware.bin\"\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] tail = ("\r\n--" + edge + "--\r\n").getBytes(StandardCharsets.UTF_8);
+
+        HttpURLConnection c = (HttpURLConnection) net.openConnection(new URL("http://" + ip + "/update"), Proxy.NO_PROXY);
+        try {
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(60000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + edge);
+            c.setRequestProperty("Authorization", "Basic "
+                    + Base64.encodeToString(("ota:" + password).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+            c.setFixedLengthStreamingMode(head.length + body.length + tail.length);
+            try (OutputStream o = c.getOutputStream()) {
+                o.write(head);
+                int shown = -1;
+                for (int at = 0; at < body.length; at += 4096) {
+                    o.write(body, at, Math.min(4096, body.length - at));
+                    int pct = (int) (100L * at / body.length);
+                    if (pct / 5 != shown) { shown = pct / 5; otaNote("Mengunggah " + pct + "%. Jangan matikan timbangan."); }
+                }
+                o.write(tail);
+            }
+            InputStream in = c.getResponseCode() < 400 ? c.getInputStream() : c.getErrorStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (in != null) {
+                try (InputStream i = in) {
+                    byte[] buf = new byte[512];
+                    int n;
+                    while ((n = i.read(buf)) > 0 && out.size() < 2048) out.write(buf, 0, n);
+                }
+            }
+            otaNote(out.toString("UTF-8"));
+        } finally {
+            c.disconnect();
+        }
+    }
+
     // ---------- Jembatan untuk halaman ----------
     private class Bridge {
         @JavascriptInterface
@@ -210,9 +306,55 @@ public class MainActivity extends Activity {
                     fails = 0;
                     answer(id, Integer.parseInt(r[0]), r[1]);
                 } catch (Exception e) {
-                    if (++fails >= 6) { host = null; fails = 0; startScan(); }   // mungkin alamat berubah
+                    if (!uploading && ++fails >= 6) { host = null; fails = 0; startScan(); }   // mungkin alamat berubah
                     answer(id, 0, "");
                 }
+            });
+        }
+
+        /** Alamat HP di WiFi, untuk membantu mencari penyebab jika timbangan tidak ketemu. */
+        @JavascriptInterface
+        public String phoneIp() {
+            Network net = wifi();
+            if (net == null) return "";
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            LinkProperties lp = cm.getLinkProperties(net);
+            if (lp != null) {
+                for (LinkAddress a : lp.getLinkAddresses()) {
+                    if (a.getAddress() instanceof Inet4Address) return a.getAddress().getHostAddress();
+                }
+            }
+            return "";
+        }
+
+        /** Alamat yang diketik pengguna. Hanya alamat jaringan lokal. */
+        @JavascriptInterface
+        public void connectTo(String ip) {
+            if (!ip.matches("(192\\.168|10\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01]))(\\.\\d{1,3}){2}")) {
+                note("Alamat tidak valid. Contoh: 192.168.1.200");
+                return;
+            }
+            note("Menghubungi " + ip);
+            io.execute(() -> {
+                Network net = wifi();
+                if (net != null && isCookScale(net, ip, 4000)) {
+                    found(ip);
+                    note("");
+                } else {
+                    note("Tidak ada jawaban CookScale dari " + ip);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void pickFirmware(String password) {
+            runOnUiThread(() -> {
+                if (uploading) return;
+                otaPassword = password;
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                pick.setType("*/*");
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                startActivityForResult(pick, PICK_FIRMWARE);
             });
         }
 
