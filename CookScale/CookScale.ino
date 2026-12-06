@@ -371,7 +371,7 @@ void wifiTask(uint32_t now) {
     enterReady();
     return;
   }
-  if (now - staStart > STA_TIMEOUT_MS) {
+  if ((int32_t)(now - staStart) > (int32_t)STA_TIMEOUT_MS) {
     failReason = lastReason ? lastReason : 1;
     failed = true;
     Serial.printf("WiFi gagal (status %d, alasan %u, tersimpan %d), pindah ke mode AP\n", (int)WiFi.status(), (unsigned)failReason, netCount);
@@ -637,7 +637,7 @@ void ledTask(uint32_t now) {
     else r = true;
   }
   if (phase != SLEEPING && (int32_t)(blinkUntil - now) > 0) {
-    int k = (now - blinkStart) / 80;
+    int k = (int32_t)(now - blinkStart) / 80;
     b = open ? (k % 2 == 1) : (k % 2 == 0);
   }
   digitalWrite(PIN_RED, r);
