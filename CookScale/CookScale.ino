@@ -348,10 +348,10 @@ void tryNext() {
 }
 
 void wifiTask(uint32_t now) {
-  if (phase == FAILBEEP) { if (now - phaseAt > 1100) startAp(); return; }
+  if (phase == FAILBEEP) { if ((int32_t)(now - phaseAt) > 1100) startAp(); return; }
   if (phase != CONNECT) return;
   if (apMode) {
-    if (now - phaseAt > 2000) { enterReady(); }
+    if ((int32_t)(now - phaseAt) > 2000) { enterReady(); }
     return;
   }
   if (WiFi.status() == WL_CONNECTED) {
@@ -722,13 +722,13 @@ void loop() {
   buttonTask(now);
   if (restartAt && (int32_t)(now - restartAt) >= 0) ESP.restart();   // setelah WiFi rumah disimpan di mode AP
 
-  if (phase == LAMP && now - phaseAt >= 2000) {
+  if (phase == LAMP && (int32_t)(now - phaseAt) >= 2000) {
     if (!zeroSet && tb.haveData) { rtcZero = (int32_t)tb.filt; zeroSet = true; }  // piringan harus kosong
     if (apMode || netCount == 0 || safeAp) startAp(); else startSta();   // belum ada WiFi tersimpan atau restart berulang: langsung AP
   }
   if (phase != LAMP && !zeroSet && tb.haveData && tb.rawN > 15) { rtcZero = (int32_t)tb.filt; zeroSet = true; }
 
-  if (!crashCleared && phase == READY && now - phaseAt > 8000) {   // sudah stabil: hapus catatan restart tidak normal
+  if (!crashCleared && phase == READY && (int32_t)(now - phaseAt) > 8000) {   // sudah stabil: hapus catatan restart tidak normal
     crashCleared = true;
     if (crashCount) { crashCount = 0; pref.putInt("crash", 0); }
   }
@@ -740,8 +740,8 @@ void loop() {
   }
 
   // Tidur: beri waktu 1,5 detik agar HP menerima status "tidur"
-  if (phase == READY && now - lastActive > SLEEP_AFTER_MS) { setPhase(SLEEPING); }
-  if (phase == SLEEPING && now - phaseAt > 1500) goSleep();
+  if (phase == READY && (int32_t)(now - lastActive) > (int32_t)SLEEP_AFTER_MS) { setPhase(SLEEPING); }
+  if (phase == SLEEPING && (int32_t)(now - phaseAt) > 1500) goSleep();
 
   buzzerTask(millis());
   ledTask(millis());
