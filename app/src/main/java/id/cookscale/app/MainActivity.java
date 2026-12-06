@@ -365,6 +365,14 @@ public class MainActivity extends Activity {
         public boolean hasWifi() { return wifi() != null; }
 
         @JavascriptInterface
+        public void keepAwake(boolean on) {      // layar tetap hidup selama tersambung, mati normal saat timbangan tidur
+            runOnUiThread(() -> {
+                if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
+
+        @JavascriptInterface
         public void rescan() { host = null; startScan(); }
 
         @JavascriptInterface
@@ -377,6 +385,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         web.onResume();
         if (host == null) startScan();
     }

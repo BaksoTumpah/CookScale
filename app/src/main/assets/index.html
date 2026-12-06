@@ -146,7 +146,9 @@ function fmt(g){const u=D?D.u:'g';if(u=='kg')return[nf(g/1000,3),'kilogram','kg'
 function say(t){if(!voice||!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t);u.lang='id-ID';speechSynthesis.speak(u)}
 async function cmd(c,extra){try{const r=await fetch('/cmd',{method:'POST',body:new URLSearchParams({c,...extra})});return[r.ok,await r.text()]}catch(e){return[false,'Timbangan tidak menjawab. Coba lagi.']}}
 function offline(title,sub,btn){$('offline').hidden=false;$('offT').textContent=title;$('offS').textContent=sub;$('offB').hidden=!btn}
+function awake(on){try{if(window.Android&&Android.keepAwake)Android.keepAwake(on)}catch(e){}}
 function render(){
+ awake(!D.sl);
  if(D.sl){offline('Timbangan tidur','Tekan tombol di alat untuk membangunkan.',false);return}
  $('offline').hidden=true;
  $('net').textContent=D.net;
