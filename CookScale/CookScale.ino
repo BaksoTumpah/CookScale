@@ -23,7 +23,8 @@ const uint8_t IP_AKHIR          = 200;      // IP tetap: angka terakhir. 0 = pak
 const IPAddress AP_IP(192, 168, 1, 200);    // alamat mode AP, sama dengan mode station
 const float DEFAULT_CPG        = 420.0f;   // perkiraan hitungan per gram, WAJIB dikalibrasi
 const uint32_t SLEEP_AFTER_MS  = 300000;   // tidur setelah 5 menit diam
-const uint32_t STA_TIMEOUT_MS  = 20000;
+const uint32_t STA_TIMEOUT_MS  = 30000;   // batas total mencari WiFi rumah, lalu pindah ke mode AP
+const uint32_t STA_SLOT_MS     = 9000;    // lama tiap percobaan sambung (kekuatan sinyal bergantian tiap putaran)
 const float MAX_GRAM           = 5000;
 
 // ---------- Pengaturan tersimpan ----------
@@ -33,10 +34,11 @@ String netS[MAX_NETS], netP[MAX_NETS];
 int netCount = 0;
 String apName, apPass, unitName, otaPass;   // otaPass kosong = OTA mati
 float cpg, vCal, vMax, vMin;
+bool lowTx = LOW_TX_POWER;                  // daya pancar rendah terakhir yang berhasil
 
 // ---------- Bertahan selama deep sleep ----------
 RTC_DATA_ATTR bool rtcValid = false;
-RTC_DATA_ATTR bool rtcApMode = false;
+RTC_DATA_ATTR bool rtcApMode = false;      // hanya true jika AP DIMINTA (tombol ditahan), bukan AP cadangan
 RTC_DATA_ATTR int32_t rtcZero = 0;
 RTC_DATA_ATTR float rtcTare = 0;
 RTC_DATA_ATTR int rtcTarget = 0;
@@ -128,6 +130,7 @@ void loadSettings() {
   vCal = pref.getFloat("vcal", 1.0f);
   vMax = pref.getFloat("vmax", 4.20f);
   vMin = pref.getFloat("vmin", 3.30f);
+  lowTx = pref.getBool("lowtx", LOW_TX_POWER);
 }
 void saveNets() {
   pref.putInt("n", netCount);
@@ -253,8 +256,35 @@ void scaleTask(uint32_t now) {
 
 // ---------- WiFi ----------
 int cand[MAX_NETS], candCount = 0, candI = 0;
-bool scanning = false;
+bool scanning = false, triedLow = false;
 uint32_t tryUntil = 0, staStart = 0;
+int attemptNo = 0;
+volatile uint16_t lastReason = 0;      // alasan putus terakhir dari WiFi (kode ESP-IDF)
+uint16_t failReason = 0;               // alasan gagal yang ditampilkan di HP saat mode AP
+bool failed = false;
+uint32_t restartAt = 0;
+
+void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    uint16_t r = info.wifi_sta_disconnected.reason;
+    if (r != 8) lastReason = r;        // 8 = kita sendiri yang memutus sebelum mencoba lagi
+  } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    lastReason = 0;
+  }
+}
+
+String whyText() {
+  if (!failed) return "";
+  const char *t;
+  switch (failReason) {
+    case 201: t = "WiFi rumah tidak ditemukan. Pastikan 2,4 GHz (bukan 5 GHz), nama persis sama, dan dekat router"; break;
+    case 2: case 15: case 202: case 204: t = "Kata sandi WiFi salah, atau sinyal terlalu lemah"; break;
+    case 203: case 205: t = "Router menolak sambungan (cek batas perangkat atau filter MAC)"; break;
+    case 200: t = "Sinyal WiFi terlalu lemah"; break;
+    default: t = "Tidak ada jawaban dari router. Dekatkan ke router lalu coba lagi"; break;
+  }
+  return String("Gagal tersambung ke WiFi rumah: ") + t + " (kode " + String(failReason) + ")";
+}
 
 void setPhase(Phase p) { phase = p; phaseAt = millis(); }
 
@@ -294,7 +324,7 @@ void enterReady() {
 }
 
 void startAp() {
-  apMode = true; rtcApMode = true;
+  apMode = true;                       // rtcApMode sengaja tidak diubah: AP cadangan tidak boleh menetap
   setPhase(CONNECT);
   WiFi.mode(WIFI_AP);                  // sekaligus mematikan station
   WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
@@ -311,6 +341,8 @@ void startSta() {
   staStart = millis();
   candCount = candI = 0;
   tryUntil = 0;
+  attemptNo = 0;
+  lastReason = 0; failReason = 0; failed = false;
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("cookscale");
   WiFi.setSleep(false);                // tanpa ini alat sering tidak menjawab saat dicari
@@ -322,14 +354,18 @@ void startSta() {
 void tryNext() {
   if (candI >= candCount) candI = 0;
   int i = cand[candI++];
+  // Putaran genap: pakai daya pancar yang terakhir berhasil. Putaran ganjil: kebalikannya.
+  // Board ESP32-C3 SuperMini sering hanya mau tersambung pada daya rendah, board lain pada daya normal.
+  bool low = lowTx ^ ((attemptNo / (candCount ? candCount : 1)) % 2 == 1);
+  attemptNo++;
+  triedLow = low;
   WiFi.disconnect();
   WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));  // DHCP dulu
   WiFi.begin(netS[i].c_str(), netP[i].c_str());
-#if LOW_TX_POWER
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
-#endif
-  uint32_t slot = candCount > 1 ? max<uint32_t>(6000, 17000 / candCount) : STA_TIMEOUT_MS;
+  WiFi.setTxPower(low ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
+  uint32_t slot = candCount > 1 ? max<uint32_t>(6000, 24000 / candCount) : STA_SLOT_MS;
   tryUntil = millis() + slot;
+  Serial.printf("Mencoba WiFi \"%s\" (percobaan %d, daya %s)\n", netS[i].c_str(), attemptNo, low ? "rendah" : "normal");
 }
 
 void wifiTask(uint32_t now) {
@@ -349,6 +385,7 @@ void wifiTask(uint32_t now) {
         WiFi.config(ip, gw, mask, dns);
       }
     }
+    if (lowTx != triedLow) { lowTx = triedLow; pref.putBool("lowtx", lowTx); }   // ingat pengaturan yang berhasil
     MDNS.begin("cookscale");
     MDNS.addService("http", "tcp", 80);
     Serial.printf("Tersambung. Buat QR untuk: http://%s\n", WiFi.localIP().toString().c_str());
@@ -356,7 +393,9 @@ void wifiTask(uint32_t now) {
     return;
   }
   if (now - staStart > STA_TIMEOUT_MS) {
-    Serial.printf("WiFi gagal (status %d, tersimpan %d), pindah ke mode AP\n", (int)WiFi.status(), netCount);
+    failReason = lastReason ? lastReason : 1;
+    failed = true;
+    Serial.printf("WiFi gagal (status %d, alasan %u, tersimpan %d), pindah ke mode AP\n", (int)WiFi.status(), (unsigned)failReason, netCount);
     beep(1000);
     setPhase(FAILBEEP);
     return;
@@ -426,6 +465,7 @@ void handleData() {
   j += ",\"sc\":" + String(sc) + ",\"sw\":" + String(swG) + ",\"pc\":" + String(pc) + ",\"oc\":" + String(oc);
   j += ",\"bat\":" + String(battPct) + ",\"v\":" + String(battV, 2);
   j += ",\"vmax\":" + String(vMax, 2) + ",\"vmin\":" + String(vMin, 2);
+  j += ",\"why\":" + jsonStr(apMode ? whyText() : String(""));
   j += ",\"u\":" + jsonStr(unitName) + ",\"net\":" + jsonStr(net) + ",\"ap\":" + jsonStr(apName);
   j += ",\"items\":[";
   for (int i = 0; i < rtcItemCount; i++) { if (i) j += ','; j += rtcItems[i]; }
@@ -484,6 +524,10 @@ void handleCmd() {
     }
     netS[i] = s; netP[i] = p;
     saveNets();
+    if (apMode) {
+      restartAt = millis() + 2500;
+      return reply(true, "Tersimpan. Timbangan menyala ulang dan mencoba tersambung ke WiFi ini. Sambungkan HP ke WiFi yang sama.");
+    }
     return reply(true, "Tersimpan. Dipakai saat timbangan dinyalakan lagi.");
   }
   if (c == "delnet") {
@@ -650,13 +694,15 @@ void setup() {
   pinMode(PIN_BLUE, OUTPUT);
 
   Serial.begin(115200);
+  WiFi.persistent(false);              // sandi WiFi hanya disimpan di pengaturan CookScale
+  WiFi.onEvent(onWifiEvent);
   loadSettings();
   updateBatt(true);
   btnIgnore = held;                    // tekan untuk bangun / mode AP tidak dihitung tare
   lastActive = millis();
   if (wokeUp) {
     zeroSet = true;                    // titik nol dan tare tetap dari sebelum tidur
-    apMode = rtcApMode;
+    apMode = rtcApMode || netCount == 0;   // AP cadangan tidak menetap: bangun dari tidur = coba WiFi rumah lagi
     if (apMode) startAp(); else startSta();
   } else {
     apMode = held;                          // ditahan saat daya masuk = mode AP
@@ -679,10 +725,11 @@ void loop() {
   scaleTask(now);
   wifiTask(now);
   buttonTask(now);
+  if (restartAt && (int32_t)(now - restartAt) >= 0) ESP.restart();   // setelah WiFi rumah disimpan di mode AP
 
   if (phase == LAMP && now - phaseAt >= 2000) {
     if (!zeroSet && haveData) { rtcZero = (int32_t)filt; zeroSet = true; }  // piringan harus kosong
-    if (apMode) startAp(); else startSta();
+    if (apMode || netCount == 0) startAp(); else startSta();   // belum ada WiFi tersimpan: langsung AP
   }
   if (phase != LAMP && !zeroSet && haveData && rawN > 15) { rtcZero = (int32_t)filt; zeroSet = true; }
 

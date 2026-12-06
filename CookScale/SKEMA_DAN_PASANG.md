@@ -43,7 +43,7 @@ Buzzer langsung: ukur arusnya dulu. Di atas 20 mA berisiko merusak pin. BUZZER_A
 2. Tahan tombol sambil menyalakan saklar (mode AP).
 3. Sambung HP ke WiFi "CookScale", sandi 12345678, buka http://192.168.1.200 di Chrome.
 4. Gerigi: Kalibrasi (wajib), ganti sandi AP, tambah WiFi rumah, kalibrasi baterai.
-5. Matikan, nyalakan biasa. Serial Monitor menampilkan alamat IP (atau lihat di router).
+5. Setelah WiFi rumah ditambah, timbangan menyala ulang sendiri dan mencoba tersambung (sambungkan HP ke WiFi rumah yang sama). Jika gagal, timbangan kembali ke mode AP dan menampilkan alasannya di bawah daftar WiFi di menu gerigi. Serial Monitor menampilkan alamat IP (atau lihat di router).
 6. Alamatnya tetap dan berakhiran .200 (contoh http://192.168.1.200). Buat QR code berisi alamat itu.
    Router tidak perlu diatur. Jika ada perangkat lain memakai .200, ubah IP_AKHIR di CookScale.ino.
 
@@ -54,5 +54,6 @@ Buat kata sandi OTA di menu gerigi. Selama belum dibuat, OTA mati.
 - Web / aplikasi: Sketch > Export Compiled Binary, pilih CookScale.ino.bin (BUKAN merged, bootloader, atau partitions), unggah di menu gerigi.
 Jangan matikan alat saat update. Program yang rusak hanya bisa dipulihkan lewat USB.
 
-Jika WiFi sulit tersambung (sering di ESP32-C3 SuperMini): ubah LOW_TX_POWER menjadi 1.
+WiFi rumah harus 2,4 GHz (ESP32-C3 tidak mendukung 5 GHz). Daya pancar dicoba bergantian (normal dan rendah) dan yang berhasil diingat, jadi LOW_TX_POWER biasanya tidak perlu diubah.
+Mode AP cadangan (setelah gagal tersambung) tidak menetap: setiap bangun dari tidur timbangan mencoba WiFi rumah lagi. Hanya AP yang diminta (tombol ditahan saat daya masuk) yang menetap.
 Lupa sandi AP: upload ulang dengan "Erase All Flash Before Sketch Upload: Enabled".

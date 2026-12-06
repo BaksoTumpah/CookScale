@@ -98,6 +98,7 @@ dialog .g .primary{background:var(--ink);color:var(--bg)}
   <p class="msg" id="vS" role="status"></p>
   <h2>WiFi rumah (mode station)</h2>
   <ul id="nets"></ul>
+  <div class="sub" id="wWhy"></div>
   <label>Nama WiFi<input id="ssid" maxlength="32" autocomplete="off"></label>
   <label>Kata sandi<input id="pass" type="password" maxlength="63" autocomplete="new-password"></label>
   <button class="full" id="addNet">Tambah WiFi</button>
@@ -160,6 +161,7 @@ function render(){
  all('[data-u]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.u==D.u));
  const lk=D.items.join();if(lk!==listKey){listKey=lk;const it=D.items;$('list').innerHTML=it.length?it.map((g,i)=>`<li><span>Bahan ${i+1}</span><strong>${nf(g,0)} g</strong></li>`).join('')+`<li><span>Total</span><strong>${nf(it.reduce((a,c)=>a+c,0),0)} g</strong></li>`:'<li class="empty">Tekan Tare setelah menimbang bahan untuk mencatatnya.</li>'}
  const nk=JSON.stringify(D.nets);if(nk!==netsKey){netsKey=nk;netList()}
+ $('wWhy').textContent=D.why||'';
  $('otaOldL').hidden=!D.ota;$('otaS').textContent=D.ota?'OTA aktif. Isi kata sandi lama untuk menggantinya.':'Buat kata sandi OTA untuk mengaktifkan update tanpa kabel.';
  if(!filled){filled=true;$('apName').value=D.ap;$('vMax').value=D.vmax.toFixed(2);$('vMin').value=D.vmin.toFixed(2)}
  /* suara: hanya bacakan kejadian baru */
