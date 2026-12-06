@@ -21,4 +21,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: CookScale-firmware
-          path: out/CookScale.ino.bin
+          path: |
+            out/CookScale.ino.bin
+            out/CookScale.ino.merged.bin
