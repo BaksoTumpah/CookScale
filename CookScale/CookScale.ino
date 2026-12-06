@@ -686,6 +686,7 @@ void buttonTask(uint32_t now) {
 
 // ---------- Setup ----------
 void setup() {
+  gpio_force_unhold_all();             // ESP32-C3: setelah bangun dari deep sleep SEMUA pin masih terkunci (LED merah/biru ikut beku) sampai dilepas
   wokeUp = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO && rtcValid;
   pinMode(PIN_BTN, INPUT_PULLUP);
   bool held = digitalRead(PIN_BTN) == LOW;
