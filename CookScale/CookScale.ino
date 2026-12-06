@@ -4,6 +4,7 @@
  */
 #include <WiFi.h>
 #include <WebServer.h>
+#include "Timbang.h"
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <ArduinoOTA.h>
@@ -57,16 +58,12 @@ uint32_t phaseAt = 0, lastActive = 0, lastPoll = 0;
 WebServer server(80);
 
 // timbang
-int32_t rawHist[3];
-int rawN = 0;
-float filt = 0;                    // hitungan mentah tersaring
-bool haveData = false, zeroSet = false;
+Timbang tb;                        // penyaring berat (Timbang.h)
+bool zeroSet = false;
 uint32_t lastSample = 0;
-float gramHist[8];
-int gramN = 0, gramI = 0;
 bool stableW = false, holdOn = false, overload = false;
 float grossG = 0, netG = 0, lastIdleG = 0;
-int shownG = 0, saidG = 0;
+int shownG = 0;
 uint32_t sc = 0, pc = 0, oc = 0;   // penghitung kejadian untuk suara di HP
 int swG = 0;
 
@@ -161,9 +158,6 @@ bool hxRead(int32_t &out) {
   out = (int32_t)v;
   return true;
 }
-int32_t median3(int32_t a, int32_t b, int32_t c) {
-  return max(min(a, b), min(max(a, b), c));
-}
 
 // ---------- Baterai ----------
 float readBattRaw() {                   // volt sebelum kalibrasi (pembagi 100k + 100k)
@@ -194,7 +188,7 @@ void tare() {
     rtcItems[rtcItemCount++] = n;
   }
   rtcTare = grossG;
-  netG = 0; shownG = 0; saidG = 0;
+  netG = 0; shownG = 0; tb.afterTare();
   holdOn = false;
 }
 
@@ -218,42 +212,19 @@ void scaleTask(uint32_t now) {
   int32_t r;
   if (!hxRead(r)) return;
   lastSample = now;
-  rawHist[rawN % 3] = r;
-  rawN++;
-  int32_t m = rawN >= 3 ? median3(rawHist[0], rawHist[1], rawHist[2]) : r;
-
-  // Filter adaptif: cepat saat beban berubah, halus saat diam
-  if (!haveData) { filt = m; haveData = true; }
-  else if (fabsf((m - filt) / cpg) > 8) filt = m;
-  else filt += 0.3f * (m - filt);
-
+  tb.feed(r, cpg);
   if (!zeroSet) return;
-  grossG = (filt - rtcZero) / cpg;
-  netG = grossG - rtcTare;
-
-  gramHist[gramI] = grossG;
-  gramI = (gramI + 1) % 8;
-  if (gramN < 8) gramN++;
-  float lo = gramHist[0], hi = gramHist[0];
-  for (int i = 1; i < gramN; i++) { lo = min(lo, gramHist[i]); hi = max(hi, gramHist[i]); }
-  stableW = gramN == 8 && hi - lo < 1.5f;
-  overload = grossG > MAX_GRAM + 5;
-
-  // Auto-zero untuk drift kecil
-  if (stableW && fabsf(netG) < 1.0f && !rtcTarget) { rtcTare += netG * 0.02f; netG = grossG - rtcTare; }
-
-  if (fabsf(netG - shownG) > 0.7f) shownG = (int)lroundf(netG);
+  tb.update(cpg, rtcZero, rtcTare, holdOn, !rtcTarget, MAX_GRAM);
+  grossG = tb.gross; netG = tb.net; shownG = tb.shown;
+  stableW = tb.stable; overload = tb.over;
 
   if (fabsf(grossG - lastIdleG) > 3) { lastIdleG = grossG; lastActive = now; }
 
   if (phase == LAMP) return;
-  if (stableW && !overload && !holdOn) {
-    if (abs(shownG) < 3) saidG = 0;
-    else if (abs(shownG - saidG) >= 3) {
-      saidG = shownG; swG = shownG; sc++;
-      beep(80, 2);
-      blinkStart = now; blinkUntil = now + 320;
-    }
+  if (tb.announce) {
+    swG = tb.said; sc++;
+    beep(80, 2);
+    blinkStart = now; blinkUntil = now + 320;
   }
   doseAlerts(now, shownG);
 }
@@ -456,7 +427,7 @@ String jsonStr(const String &s) {
 }
 
 void handleData() {
-  if (!pageOpen()) { saidG = 0; }       // halaman baru dibuka: bacakan ulang berat saat ini
+  if (!pageOpen()) { tb.resay(); }       // halaman baru dibuka: bacakan ulang berat saat ini
   lastPoll = millis();
   String net = apMode ? "AP " + apName : WiFi.SSID();
   String j;
@@ -497,7 +468,7 @@ void handleCmd() {
   if (c == "unit") {
     String u = server.arg("v");
     if (u != "g" && u != "kg" && u != "air" && u != "susu") return reply(false);
-    unitName = u; pref.putString("unit", u); saidG = 0;
+    unitName = u; pref.putString("unit", u); tb.resay();
     return reply(true);
   }
   static int32_t calZero = 0;
@@ -505,19 +476,19 @@ void handleCmd() {
   if (c == "cal0") {
     if (!stableW) return reply(false, "Angka belum stabil. Tunggu sebentar, lalu tekan Lanjut.");
     if (zeroSet && fabsf(grossG) > 50) return reply(false, "Piringan masih berisi. Angkat semua beban dulu.");
-    calZero = (int32_t)filt; calReady = true;
+    calZero = (int32_t)lroundf(tb.winMean); calReady = true;
     return reply(true);
   }
   if (c == "cal") {
     float w = server.arg("w").toFloat();
-    float diff = filt - calZero;
+    float diff = tb.winMean - calZero;
     if (!calReady) return reply(false, "Mulai kalibrasi dari awal.");
     if (!(w >= 100 && w <= 5000)) return reply(false, "Berat acuan harus 100 sampai 5000 gram.");
     if (!stableW) return reply(false, "Angka belum stabil. Tunggu sebentar, lalu simpan.");
     if (fabsf(diff) < 5000) return reply(false, "Beban acuan tidak terdeteksi. Periksa bebannya.");
     cpg = diff / w;
     pref.putFloat("cpg", cpg);
-    rtcZero = calZero; rtcTare = 0; gramN = 0; gramI = 0; saidG = 0; calReady = false;
+    rtcZero = calZero; rtcTare = 0; tb.clear(); tb.afterTare(); calReady = false;
     return reply(true, "Kalibrasi tersimpan.");
   }
   if (c == "addnet") {
@@ -752,10 +723,10 @@ void loop() {
   if (restartAt && (int32_t)(now - restartAt) >= 0) ESP.restart();   // setelah WiFi rumah disimpan di mode AP
 
   if (phase == LAMP && now - phaseAt >= 2000) {
-    if (!zeroSet && haveData) { rtcZero = (int32_t)filt; zeroSet = true; }  // piringan harus kosong
+    if (!zeroSet && tb.haveData) { rtcZero = (int32_t)tb.filt; zeroSet = true; }  // piringan harus kosong
     if (apMode || netCount == 0 || safeAp) startAp(); else startSta();   // belum ada WiFi tersimpan atau restart berulang: langsung AP
   }
-  if (phase != LAMP && !zeroSet && haveData && rawN > 15) { rtcZero = (int32_t)filt; zeroSet = true; }
+  if (phase != LAMP && !zeroSet && tb.haveData && tb.rawN > 15) { rtcZero = (int32_t)tb.filt; zeroSet = true; }
 
   if (!crashCleared && phase == READY && now - phaseAt > 8000) {   // sudah stabil: hapus catatan restart tidak normal
     crashCleared = true;

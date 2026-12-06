@@ -57,3 +57,22 @@ Jangan matikan alat saat update. Program yang rusak hanya bisa dipulihkan lewat 
 WiFi rumah harus 2,4 GHz (ESP32-C3 tidak mendukung 5 GHz). Daya pancar dicoba bergantian (normal dan rendah) dan yang berhasil diingat, jadi LOW_TX_POWER biasanya tidak perlu diubah.
 Mode AP cadangan (setelah gagal tersambung) tidak menetap: setiap bangun dari tidur timbangan mencoba WiFi rumah lagi. Hanya AP yang diminta (tombol ditahan saat daya masuk) yang menetap.
 Lupa sandi AP: upload ulang dengan "Erase All Flash Before Sketch Upload: Enabled".
+
+## Tips kalibrasi tanpa batu timbangan
+Yang dibutuhkan hanya satu beban yang beratnya diketahui pasti. Makin berat (1 sampai 2 kg), makin akurat.
+Beban acuan yang mudah didapat:
+- Kemasan bersegel berlabel berat bersih: gula, beras, tepung, minyak goreng 1 liter botol. Pakai label "berat bersih", bukan berat dengan kemasan. Toleransi pabrik kecil, tapi pilih merek besar.
+- Air: 1 ml = 1 gram. Botol air mineral 1,5 liter penuh sekitar 1500 g. Timbang botol kosong dulu atau tekan Tare, lalu isi air ukur dengan gelas ukur.
+- Paling akurat: bawa satu beban (misal botol air tertutup atau kemasan gula) ke timbangan toko, apotek, atau pasar yang ditera. Catat angkanya, pakai beban itu di rumah.
+- Koin: 1 koin Rp1000 baru sekitar 4,5 g. Tidak cocok untuk kalibrasi, tapi boleh untuk cek ketelitian kecil.
+Cara:
+1. Nyalakan 2 menit dulu agar elektronik hangat. Tempat rata, jauh dari kipas atau angin.
+2. Piringan kosong, buka Kalibrasi, tekan Lanjut saat Stabil.
+3. Taruh beban di tengah piringan, isi beratnya, simpan.
+4. Cek di beberapa titik: pojok dan tengah harus selisih tidak lebih dari 1 sampai 2 gram. Lalu cek beban lain (misal 500 g) dan angkat lagi, harus kembali 0.
+5. Jika selisih di pojok besar, itu masalah mekanis sensor (baut atau pelat), bukan kalibrasi.
+6. Jika hasil beban kecil meleset, ulangi dengan beban yang lebih berat.
+
+## Penyetelan kestabilan (Timbang.h)
+TB_SPREAD_G naikkan (misal 1.5) jika angka sulit "Stabil" karena angin. Turunkan jika ingin lebih ketat.
+TB_SAY_DELTA_G: berat harus beda sekian gram dari yang terakhir dibacakan agar dibacakan lagi.
