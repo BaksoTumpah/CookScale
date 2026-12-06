@@ -10,6 +10,7 @@
 #include <Update.h>
 #include <math.h>
 #include "esp_sleep.h"
+#include "esp_system.h"
 #include "driver/gpio.h"
 #include "web.h"
 
@@ -18,7 +19,7 @@ const int PIN_BAT = 0, PIN_BTN = 3, PIN_DT = 4, PIN_SCK = 5, PIN_BUZ = 6, PIN_RE
 
 // ---------- Sesuaikan jika perlu ----------
 #define BUZZER_ACTIVE_LOW 0        // 1 jika modul buzzer berbunyi saat pin LOW
-#define LOW_TX_POWER      0        // 1 jika WiFi sulit tersambung (sering di board SuperMini)
+#define LOW_TX_POWER      1        // 1 = percobaan pertama pakai daya pancar rendah (hemat arus, aman untuk SuperMini); percobaan berikutnya bergantian
 const uint8_t IP_AKHIR          = 200;      // IP tetap: angka terakhir. 0 = pakai IP dari router
 const IPAddress AP_IP(192, 168, 1, 200);    // alamat mode AP, sama dengan mode station
 const float DEFAULT_CPG        = 420.0f;   // perkiraan hitungan per gram, WAJIB dikalibrasi
@@ -34,7 +35,10 @@ String netS[MAX_NETS], netP[MAX_NETS];
 int netCount = 0;
 String apName, apPass, unitName, otaPass;   // otaPass kosong = OTA mati
 float cpg, vCal, vMax, vMin;
-bool lowTx = LOW_TX_POWER;                  // daya pancar rendah terakhir yang berhasil
+bool lowTx = LOW_TX_POWER;
+int crashCount = 0;                         // restart tidak normal berturut-turut (brownout, panic, watchdog)
+bool safeAp = false, crashCleared = false;
+String bootNote;                            // penjelasan restart tidak normal, tampil di HP saat mode AP                  // daya pancar rendah terakhir yang berhasil
 
 // ---------- Bertahan selama deep sleep ----------
 RTC_DATA_ATTR bool rtcValid = false;
@@ -274,7 +278,8 @@ void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
 }
 
 String whyText() {
-  if (!failed) return "";
+  String o = bootNote;
+  if (!failed) return o;
   const char *t;
   switch (failReason) {
     case 201: t = "WiFi rumah tidak ditemukan. Pastikan 2,4 GHz (bukan 5 GHz), nama persis sama, dan dekat router"; break;
@@ -283,7 +288,8 @@ String whyText() {
     case 200: t = "Sinyal WiFi terlalu lemah"; break;
     default: t = "Tidak ada jawaban dari router. Dekatkan ke router lalu coba lagi"; break;
   }
-  return String("Gagal tersambung ke WiFi rumah: ") + t + " (kode " + String(failReason) + ")";
+  if (o.length()) o += " | ";
+  return o + "Gagal tersambung ke WiFi rumah: " + t + " (kode " + String(failReason) + ")";
 }
 
 void setPhase(Phase p) { phase = p; phaseAt = millis(); }
@@ -346,6 +352,7 @@ void startSta() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("cookscale");
   WiFi.setSleep(false);                // tanpa ini alat sering tidak menjawab saat dicari
+  WiFi.setTxPower(lowTx ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);   // arus puncak rendah saat mencari WiFi
   scanning = netCount > 1;             // pindai hanya jika ada lebih dari satu pilihan
   if (scanning) WiFi.scanNetworks(true);
   else if (netCount == 1) cand[candCount++] = 0;
@@ -361,6 +368,7 @@ void tryNext() {
   triedLow = low;
   WiFi.disconnect();
   WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));  // DHCP dulu
+  WiFi.setTxPower(low ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
   WiFi.begin(netS[i].c_str(), netP[i].c_str());
   WiFi.setTxPower(low ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
   uint32_t slot = candCount > 1 ? max<uint32_t>(6000, 24000 / candCount) : STA_SLOT_MS;
@@ -697,16 +705,31 @@ void setup() {
   WiFi.persistent(false);              // sandi WiFi hanya disimpan di pengaturan CookScale
   WiFi.onEvent(onWifiEvent);
   loadSettings();
+  {
+    esp_reset_reason_t rr = esp_reset_reason();
+    bool bad = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT;
+    crashCount = pref.getInt("crash", 0);
+    if (bad) { crashCount++; pref.putInt("crash", crashCount); pref.putInt("crr", (int)rr); }
+    int cr = pref.getInt("crr", 0);
+    Serial.printf("Alasan restart: %d, restart tidak normal berturut-turut: %d\n", (int)rr, crashCount);
+    if (crashCount > 0) {
+      const char *t = cr == ESP_RST_BROWNOUT ? "daya kurang kuat saat WiFi menyala (brownout). Coba baterai penuh atau kabel daya lain, atau tambah kapasitor 100-470 uF dekat ESP"
+                    : cr == ESP_RST_PANIC ? "program error (panic)"
+                    : "program macet (watchdog)";
+      bootNote = String("Timbangan sempat restart tidak normal ") + crashCount + "x: " + t;
+    }
+    safeAp = crashCount >= 2;           // dua kali berturut-turut: masuk mode AP agar alasannya bisa dibaca di HP
+  }
   updateBatt(true);
   btnIgnore = held;                    // tekan untuk bangun / mode AP tidak dihitung tare
   lastActive = millis();
   if (wokeUp) {
     zeroSet = true;                    // titik nol dan tare tetap dari sebelum tidur
-    apMode = rtcApMode || netCount == 0;   // AP cadangan tidak menetap: bangun dari tidur = coba WiFi rumah lagi
+    apMode = rtcApMode || netCount == 0 || safeAp;   // AP cadangan tidak menetap: bangun dari tidur = coba WiFi rumah lagi
     if (apMode) startAp(); else startSta();
   } else {
-    apMode = held;                          // ditahan saat daya masuk = mode AP
-    rtcApMode = apMode;
+    rtcApMode = held;                       // ditahan saat daya masuk = mode AP yang menetap
+    apMode = held || safeAp;
     rtcValid = false; rtcTare = 0; rtcTarget = 0; rtcItemCount = 0;
     setPhase(LAMP);
     if (battLow()) beep(2000);
@@ -729,9 +752,14 @@ void loop() {
 
   if (phase == LAMP && now - phaseAt >= 2000) {
     if (!zeroSet && haveData) { rtcZero = (int32_t)filt; zeroSet = true; }  // piringan harus kosong
-    if (apMode || netCount == 0) startAp(); else startSta();   // belum ada WiFi tersimpan: langsung AP
+    if (apMode || netCount == 0 || safeAp) startAp(); else startSta();   // belum ada WiFi tersimpan atau restart berulang: langsung AP
   }
   if (phase != LAMP && !zeroSet && haveData && rawN > 15) { rtcZero = (int32_t)filt; zeroSet = true; }
+
+  if (!crashCleared && phase == READY && now - phaseAt > 8000) {   // sudah stabil: hapus catatan restart tidak normal
+    crashCleared = true;
+    if (crashCount) { crashCount = 0; pref.putInt("crash", 0); }
+  }
 
   if (now >= nextBattRead) { nextBattRead = now + 2000; updateBatt(false); }
   if (phase == READY && battLow() && (int32_t)(now - nextBattBeep) >= 0) {
