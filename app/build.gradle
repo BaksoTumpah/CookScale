@@ -6,8 +6,23 @@ android {
         applicationId 'id.cookscale.app'
         minSdk 24
         targetSdk 34
-        versionCode 3
+        // Naik otomatis tiap commit (dari CI) supaya versi baru bisa menimpa yang lama tanpa hapus aplikasi.
+        versionCode (project.hasProperty('verCode') ? project.property('verCode').toInteger() : 3)
         versionName '1.2'
+    }
+    // Kunci tanda tangan tetap: APK dari build mana pun bisa menimpa aplikasi yang sudah terpasang.
+    signingConfigs {
+        cookscale {
+            storeFile file('cookscale.keystore')
+            storeType 'pkcs12'
+            storePassword 'cookscale'
+            keyAlias 'cookscale'
+            keyPassword 'cookscale'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.cookscale }
+        release { signingConfig signingConfigs.cookscale }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

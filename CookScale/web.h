@@ -79,8 +79,8 @@ dialog .g .primary{background:var(--ink);color:var(--bg)}
   <div class="main"><button id="tare" class="primary">Tare</button><button id="hold" aria-pressed="false">Hold</button><button id="bTarget">Target</button></div>
   <h2>Bahan tercatat <button class="link" id="clear">Hapus semua</button></h2>
   <ul id="list"><li class="empty">Tekan Tare setelah menimbang bahan untuk mencatatnya.</li></ul>
-  <a class="dl" id="dlApp" href="https://github.com/BaksoTumpah/CookScale/releases/latest/download/CookScale.apk" target="_blank" rel="noopener" download>Unduh aplikasi Android</a>
-  <div class="sub" style="text-align:center;margin-top:6px">Perlu internet (data seluler atau WiFi rumah). Jika tidak terunduh dari sini, buka halaman ini di Chrome.</div>
+  <a class="dl" id="dlApp" href="/CookScale.apk" download>Unduh aplikasi Android</a>
+  <div class="sub" style="text-align:center;margin-top:6px">Diunduh langsung dari timbangan, tanpa internet. Jika tidak terunduh dari sini, buka halaman ini di Chrome.</div>
 </section>
 
 <section id="settings" hidden>

@@ -15,6 +15,7 @@
 #include "esp_system.h"
 #include "driver/gpio.h"
 #include "web.h"
+#include "apk_data.h"      // APK aplikasi, ditanam otomatis oleh CI (bawaan repo: kosong)
 
 // ---------- Pin ----------
 const int PIN_BAT = 0, PIN_BTN = 3, PIN_DT = 4, PIN_SCK = 5, PIN_BUZ = 6, PIN_RED = 7, PIN_BLUE = 10;
@@ -629,12 +630,26 @@ void captiveRedirect() {
   server.send(302, "text/plain", "");
 }
 
+// Aplikasi diunduh langsung dari timbangan, tanpa internet. Jika APK belum ditanam (build lokal), arahkan ke rilis GitHub.
+void sendApk() {
+  lastActive = millis();
+  if (APK_LEN == 0) {
+    server.sendHeader("Location", "https://github.com/BaksoTumpah/CookScale/releases/latest/download/CookScale.apk", true);
+    server.send(302, "text/plain", "");
+    return;
+  }
+  server.sendHeader("Content-Disposition", "attachment; filename=\"CookScale.apk\"");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, "application/vnd.android.package-archive", (PGM_P)APK_DATA, APK_LEN);
+}
+
 void setupWeb() {
   server.on("/update", HTTP_POST, handleUploadDone, handleUpload);
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html; charset=utf-8", PAGE); });
   server.on("/data", HTTP_GET, handleData);
   server.on("/cmd", HTTP_POST, handleCmd);
   server.on("/bye", HTTP_POST, []() { lastPoll = 0; reply(true); });
+  server.on("/CookScale.apk", HTTP_GET, sendApk);
   server.onNotFound([]() { if (apMode) captiveRedirect(); else reply(false, "Tidak ada"); });
   server.begin();
 }
