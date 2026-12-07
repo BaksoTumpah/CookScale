@@ -4,6 +4,7 @@
  */
 #include <WiFi.h>
 #include <WebServer.h>
+#include <DNSServer.h>
 #include "Timbang.h"
 #include <ESPmDNS.h>
 #include <Preferences.h>
@@ -56,6 +57,8 @@ Phase phase = LAMP;
 bool apMode = false, wokeUp = false;
 uint32_t phaseAt = 0, lastActive = 0, lastPoll = 0;
 WebServer server(80);
+DNSServer dns;                          // mode AP: semua nama domain diarahkan ke timbangan (captive portal)
+bool dnsOn = false;
 
 // timbang
 Timbang tb;                        // penyaring berat (Timbang.h)
@@ -309,11 +312,17 @@ void startAp() {
 #if LOW_TX_POWER
   WiFi.setTxPower(WIFI_POWER_8_5dBm);
 #endif
-  Serial.printf("AP \"%s\", buka http://%s\n", apName.c_str(), WiFi.softAPIP().toString().c_str());
+  // Captive portal: HP yang tersambung mengecek internet lewat alamat acak, jawabannya dialihkan ke
+  // halaman timbangan, sehingga HP menampilkan notifikasi "masuk ke jaringan WiFi" dan membuka layar timbangan.
+  if (dnsOn) dns.stop();
+  dns.setErrorReplyCode(DNSReplyCode::NoError);
+  dnsOn = dns.start(53, "*", AP_IP);
+  Serial.printf("AP \"%s\", buka http://%s (captive portal %s)\n", apName.c_str(), WiFi.softAPIP().toString().c_str(), dnsOn ? "aktif" : "gagal");
 }
 
 void startSta() {
   apMode = false; rtcApMode = false;
+  if (dnsOn) { dns.stop(); dnsOn = false; }
   setPhase(CONNECT);
   staStart = millis();
   candCount = candI = 0;
@@ -613,13 +622,20 @@ void handleUploadDone() {
   if (ok) { delay(1000); ESP.restart(); }
 }
 
+// Semua alamat yang tidak dikenal (cek internet Android/iOS/Windows, atau ketikan sembarang) dialihkan ke layar timbangan.
+void captiveRedirect() {
+  server.sendHeader("Location", String("http://") + AP_IP.toString() + "/", true);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(302, "text/plain", "");
+}
+
 void setupWeb() {
   server.on("/update", HTTP_POST, handleUploadDone, handleUpload);
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html; charset=utf-8", PAGE); });
   server.on("/data", HTTP_GET, handleData);
   server.on("/cmd", HTTP_POST, handleCmd);
   server.on("/bye", HTTP_POST, []() { lastPoll = 0; reply(true); });
-  server.onNotFound([]() { reply(false, "Tidak ada"); });
+  server.onNotFound([]() { if (apMode) captiveRedirect(); else reply(false, "Tidak ada"); });
   server.begin();
 }
 
@@ -714,6 +730,7 @@ void setup() {
 // ---------- Loop ----------
 void loop() {
   uint32_t now = millis();
+  if (dnsOn) dns.processNextRequest();
   server.handleClient();
   if (otaStarted) ArduinoOTA.handle();
   now = millis();
