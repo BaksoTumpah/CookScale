@@ -20,8 +20,9 @@
 #define TB_UNLOCK_DEV_G  1.0f    // setelah stabil angka DIKUNCI. Baru dilepas jika bergeser lebih dari ini DAN masih bergerak (bukan rayapan sel beban)
 #define TB_RING          60      // riwayat rata-rata jendela: 6 detik, untuk mengukur laju perubahan
 #define TB_CREEP_RATE_G  0.8f    // gerak antara 2 detik terakhir dan 2 detik di sekitar 4 detik sebelumnya (gram, sekitar 0,2 g/detik). Di bawah ini dianggap rayapan sel beban, di atasnya beban sedang ditambah/dikurangi
-#define TB_RELEASE_FRAC  0.04f   // setelah beban diangkat, sisa pemulihan sel beban sampai sekian bagian dari beban tadi ditampilkan 0
-#define TB_RELEASE_MAX_G 25.0f   // batas atas pita sisa pemulihan di atas (gram)
+#define TB_RELEASE_FRAC  0.08f   // setelah beban diangkat, sisa pemulihan sel beban sampai sekian bagian dari beban tadi ditampilkan 0
+#define TB_RELEASE_MIN_G 10.0f   // pita sisa pemulihan tidak pernah lebih sempit dari ini (gram), supaya beban ringan pun kembali ke 0
+#define TB_RELEASE_MAX_G 40.0f   // batas atas pita sisa pemulihan (gram)
 #define TB_REL_RISE_G    3.0f    // naik sebesar ini dari titik terendah sisa pemulihan = beban baru, bukan sisa
 
 struct Timbang {
@@ -41,6 +42,7 @@ struct Timbang {
   float gHist[TB_RING];           // rata-rata jendela 6 detik terakhir, untuk membedakan rayapan dari beban yang ditambah
   int gN = 0, gI = 0;
   int moveCnt = 0;                // sampel berturut-turut yang melewati syarat lepas-kunci
+  int loadCnt = 0;                // sampel berturut-turut di atas TB_LOADED_G
   float peakG = 0;                // beban stabil terakhir, menentukan lebar pita "sisa pemulihan" setelah diangkat
   float relMin = 1e9f;            // titik terendah sisa pemulihan sejak diangkat
   float winMean = 0;              // hitungan mentah rata-rata terpangkas (dipakai kalibrasi)
@@ -68,7 +70,7 @@ struct Timbang {
 
   void clear() {
     winN = winI = fastN = fastI = calmCnt = emptyCnt = 0;
-    gN = gI = moveCnt = 0; relMin = 1e9f; peakG = 0;
+    gN = gI = moveCnt = loadCnt = 0; relMin = 1e9f; peakG = 0;
     settled = wasLoaded = needSay = stable = false;
   }
   void resay() { said = 0; needSay = true; }
@@ -129,7 +131,7 @@ struct Timbang {
         settled = true;
         refG = winG;
         needSay = abs((int)lroundf(winG - tare) - said) >= TB_SAY_DELTA_G;
-        if (winG > TB_LOADED_G) { wasLoaded = true; peakG = winG; relMin = 1e9f; }
+        if (winG > TB_LOADED_G) { wasLoaded = true; relMin = 1e9f; }
       }
     } else if (fastN == 10) {
       moveCnt = (fabsf(winG - refG) > TB_UNLOCK_DEV_G && fabsf(rate4) > TB_CREEP_RATE_G) ? moveCnt + 1 : 0;
@@ -142,7 +144,15 @@ struct Timbang {
 
     // Setelah beban diangkat, sel beban tidak langsung kembali ke nol: ada sisa beberapa gram yang turun
     // pelan-pelan. Selama sisa itu masih di dalam pita dan tidak naik, layar langsung menampilkan 0.
-    const float band = fmaxf(TB_EMPTY_G, fminf(TB_RELEASE_MAX_G, peakG * TB_RELEASE_FRAC));
+    // Beban yang diangkat sebelum sempat stabil (kurang dari 1 detik) juga dihitung pernah ada.
+    if (fastG > TB_LOADED_G) {
+      if (loadCnt < 1000) loadCnt++;
+      if (loadCnt == 5) { wasLoaded = true; peakG = fastG; }
+      else if (loadCnt > 5 && fastG > peakG) peakG = fastG;
+    } else {
+      loadCnt = 0;
+    }
+    const float band = fmaxf(TB_RELEASE_MIN_G, fminf(TB_RELEASE_MAX_G, peakG * TB_RELEASE_FRAC));
     const bool inBand = wasLoaded && fabsf(fastG) < band;
     bool nowEmpty = false;
     if (inBand) {
