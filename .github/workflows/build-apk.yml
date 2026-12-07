@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,3 +22,13 @@ jobs:
         with:
           name: CookScale-apk
           path: CookScale.apk
+      # Tautan tetap untuk tombol "Unduh aplikasi" di halaman timbangan:
+      # https://github.com/BaksoTumpah/CookScale/releases/latest/download/CookScale.apk
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: terbaru
+          name: CookScale (terbaru)
+          body: Aplikasi Android versi terbaru dari branch main. Pasang CookScale.apk. Untuk memperbarui, hapus aplikasi lama dulu (tanda tangan debug berbeda tiap build).
+          files: CookScale.apk
+          make_latest: true

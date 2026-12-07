@@ -14,6 +14,8 @@ body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--ui)}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);background:var(--face);border-radius:8px;min-height:48px;padding:8px 12px;font-weight:500;touch-action:manipulation}
 button:active{filter:brightness(.92)}
+.dl{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:20px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--face);color:var(--ink);font-weight:500;text-decoration:none}
+.dl:active{filter:brightness(.92)}.dl:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
 button:focus-visible,input:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
 button[aria-pressed="true"],.primary{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 header{display:flex;align-items:center;gap:8px;min-height:52px}
@@ -77,6 +79,8 @@ dialog .g .primary{background:var(--ink);color:var(--bg)}
   <div class="main"><button id="tare" class="primary">Tare</button><button id="hold" aria-pressed="false">Hold</button><button id="bTarget">Target</button></div>
   <h2>Bahan tercatat <button class="link" id="clear">Hapus semua</button></h2>
   <ul id="list"><li class="empty">Tekan Tare setelah menimbang bahan untuk mencatatnya.</li></ul>
+  <a class="dl" id="dlApp" href="https://github.com/BaksoTumpah/CookScale/releases/latest/download/CookScale.apk" target="_blank" rel="noopener" download>Unduh aplikasi Android</a>
+  <div class="sub" style="text-align:center;margin-top:6px">Perlu internet (data seluler atau WiFi rumah). Jika tidak terunduh dari sini, buka halaman ini di Chrome.</div>
 </section>
 
 <section id="settings" hidden>
