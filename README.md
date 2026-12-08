@@ -12,6 +12,6 @@ Aplikasi mencari timbangan sendiri.
 APK bertanda tangan tetap (app/cookscale.keystore) dan versinya naik otomatis, jadi versi baru langsung menimpa yang lama. Khusus pemasangan pertama setelah perubahan ini, hapus aplikasi lama dulu (tanda tangan lama berbeda). APK juga ditanam di firmware: HP yang tersambung ke timbangan bisa mengunduhnya dari tombol di halaman timbangan, tanpa internet.
 
 ## Firmware (.bin)
-Tab Actions -> "Build Firmware" berjalan saat folder CookScale berubah (bisa juga Run workflow).
+Tab Actions -> "Build APK" juga membangun firmware (job firmware) setelah APK jadi, dengan APK itu ditanam di dalamnya.
 Unduh artefak CookScale-firmware, ekstrak, unggah CookScale.ino.bin lewat menu gerigi (Update program).
 Upload pertama tetap lewat USB.

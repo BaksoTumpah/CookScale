@@ -1,12 +1,17 @@
 name: Build APK
+# Satu alur: bangun APK -> (main) rilis terbaru + unggah ke ApkSwift -> tanam APK itu ke firmware -> compile firmware.
 on:
   push:
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
+    env:
+      APKSWIFT_REPO: BaksoTumpah/ApkSwift-appfiles
+      APKSWIFT_GH_TOKEN: ${{ secrets.APKSWIFT_GH_TOKEN }}
+      APKSWIFT_DEV_PASSWORD: ${{ secrets.APKSWIFT_DEV_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,3 +39,54 @@ jobs:
           body: Aplikasi Android versi terbaru dari branch main. Pasang CookScale.apk. Bertanda tangan tetap, jadi bisa langsung menimpa versi lama.
           files: CookScale.apk
           make_latest: true
+      # Unggah ke ApkSwift: APK ke GitHub Releases di repo berkas ApkSwift, versinya dicatat di Firestore.
+      # Butuh dua secret di repo ini: APKSWIFT_GH_TOKEN dan APKSWIFT_DEV_PASSWORD. Tanpa itu langkah ini dilewati.
+      - name: Unggah ke ApkSwift
+        if: github.ref == 'refs/heads/main' && env.APKSWIFT_GH_TOKEN != '' && env.APKSWIFT_DEV_PASSWORD != ''
+        env:
+          GH_TOKEN: ${{ secrets.APKSWIFT_GH_TOKEN }}
+          APKSWIFT_PASSWORD: ${{ secrets.APKSWIFT_DEV_PASSWORD }}
+        run: |
+          NAME=$(grep -oP "versionName '\K[^']+" app/build.gradle)
+          export VER="$NAME.$(git rev-list --count HEAD)"
+          TAG="id.cookscale.app-v$VER"
+          export LOG="$(git log -1 --pretty=%s)"
+          gh release view "$TAG" --repo "$APKSWIFT_REPO" >/dev/null 2>&1 || gh release create "$TAG" --repo "$APKSWIFT_REPO" --title "CookScale $VER" --notes "$LOG"
+          gh release upload "$TAG" CookScale.apk --repo "$APKSWIFT_REPO" --clobber
+          export URL="https://github.com/$APKSWIFT_REPO/releases/download/$TAG/CookScale.apk"
+          export SIZE_BYTES=$(stat -c%s CookScale.apk)
+          node .github/scripts/apkswift.mjs
+
+  firmware:
+    needs: apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # APK yang baru jadi tadi ditanam di firmware, supaya bisa diunduh dari timbangan tanpa internet.
+      - uses: actions/download-artifact@v4
+        with:
+          name: CookScale-apk
+      - name: Tanam APK di firmware
+        run: |
+          {
+            echo '#include <Arduino.h>'
+            echo 'const unsigned char APK_DATA[] PROGMEM = {'
+            xxd -i < CookScale.apk
+            echo '};'
+            echo "const unsigned int APK_LEN = $(stat -c%s CookScale.apk);"
+          } > CookScale/apk_data.h
+          echo "Ukuran APK: $(stat -c%s CookScale.apk) byte"
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Pasang core ESP32
+        run: |
+          URL=https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index --additional-urls $URL
+          arduino-cli core install esp32:esp32@3.0.7 --additional-urls $URL
+      - name: Compile
+        run: arduino-cli compile -b esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=min_spiffs --output-dir out CookScale
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CookScale-firmware
+          path: |
+            out/CookScale.ino.bin
+            out/CookScale.ino.merged.bin
