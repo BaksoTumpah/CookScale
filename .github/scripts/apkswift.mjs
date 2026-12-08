@@ -28,8 +28,9 @@ const dec = (v) => {
 };
 const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB");
 
-async function call(url, opt) {
-  const r = await fetch(url, opt);
+const SITE = "https://apkswift.web.app";   // kunci web dibatasi ke situs ApkSwift, jadi kirim asal yang sama seperti di skrip build situsnya
+async function call(url, opt = {}) {
+  const r = await fetch(url, { ...opt, headers: { referer: SITE + "/", origin: SITE, ...(opt.headers || {}) } });
   const t = await r.text();
   let j = null; try { j = JSON.parse(t); } catch {}
   return { status: r.status, ok: r.ok, json: j, text: t };
@@ -39,12 +40,12 @@ const login = await call(`${AUTH_BASE}/v1/accounts:signInWithPassword?key=${API_
   method: "POST", headers: { "content-type": "application/json" },
   body: JSON.stringify({ email: EMAIL, password: PASS, returnSecureToken: true }),
 });
-if (!login.ok) { console.error("Login developer ApkSwift gagal (" + login.status + "): cek secret APKSWIFT_DEV_PASSWORD"); process.exit(1); }
+if (!login.ok) { console.log("::error::Login developer ApkSwift gagal (" + login.status + "): " + ((login.json && login.json.error && login.json.error.message) || login.text.slice(0, 200))); process.exit(1); }
 const H = { authorization: "Bearer " + login.json.idToken, "content-type": "application/json" };
 
 const docUrl = `${FS_BASE}/v1/projects/${PROJECT}/databases/(default)/documents/apps/${encodeURIComponent(ID)}`;
 const cur = await call(docUrl, { headers: H });
-if (!cur.ok && cur.status !== 404) { console.error("Baca dokumen gagal (" + cur.status + "): " + cur.text.slice(0, 300)); process.exit(1); }
+if (!cur.ok && cur.status !== 404) { console.log("::error::Baca dokumen ApkSwift gagal (" + cur.status + "): " + cur.text.replace(/\s+/g, " ").slice(0, 300)); process.exit(1); }
 const old = cur.ok ? Object.fromEntries(Object.entries(cur.json.fields || {}).map(([k, x]) => [k, dec(x)])) : null;
 
 const entry = {
@@ -63,5 +64,5 @@ if (old) {   // dokumen sudah ada: ubah hanya versi dan waktu
     desc: "Aplikasi pendamping timbangan dapur CookScale: lihat berat, catat bahan, dan atur target takaran.", versions, updated: Date.now() };
   r = await call(docUrl, { method: "PATCH", headers: H, body: JSON.stringify({ fields: Object.fromEntries(Object.entries(fields).map(([k, x]) => [k, enc(x)])) }) });
 }
-if (!r.ok) { console.error("Tulis ke ApkSwift gagal (" + r.status + "): " + r.text.slice(0, 300)); process.exit(1); }
+if (!r.ok) { console.log("::error::Tulis ke ApkSwift gagal (" + r.status + "): " + r.text.replace(/\s+/g, " ").slice(0, 300)); process.exit(1); }
 console.log(`ApkSwift: ${old ? "versi ditambahkan" : "aplikasi dibuat"} -> ${VER} (${entry.size}), total ${versions.length} versi`);

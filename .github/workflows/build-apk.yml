@@ -51,8 +51,10 @@ jobs:
           export VER="$NAME.$(git rev-list --count HEAD)"
           TAG="id.cookscale.app-v$VER"
           export LOG="$(git log -1 --pretty=%s)"
-          gh release view "$TAG" --repo "$APKSWIFT_REPO" >/dev/null 2>&1 || gh release create "$TAG" --repo "$APKSWIFT_REPO" --title "CookScale $VER" --notes "$LOG"
-          gh release upload "$TAG" CookScale.apk --repo "$APKSWIFT_REPO" --clobber
+          gh release view "$TAG" --repo "$APKSWIFT_REPO" >/dev/null 2>&1 || gh release create "$TAG" --repo "$APKSWIFT_REPO" --title "CookScale $VER" --notes "$LOG" \
+            || { echo "::error::Gagal membuat rilis di $APKSWIFT_REPO. Cek secret APKSWIFT_GH_TOKEN: izin Contents read and write untuk repo itu."; exit 1; }
+          gh release upload "$TAG" CookScale.apk --repo "$APKSWIFT_REPO" --clobber \
+            || { echo "::error::Gagal mengunggah APK ke rilis $TAG di $APKSWIFT_REPO."; exit 1; }
           export URL="https://github.com/$APKSWIFT_REPO/releases/download/$TAG/CookScale.apk"
           export SIZE_BYTES=$(stat -c%s CookScale.apk)
           node .github/scripts/apkswift.mjs
