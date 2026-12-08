@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Mencatat versi baru CookScale ke ApkSwift (Firestore): masuk sebagai akun developer, lalu
 // menambahkan versi di dokumen apps/<id> tanpa mengubah nama, deskripsi, atau ikon yang sudah ada.
-// Env: APKSWIFT_PASSWORD, VER, URL, SIZE_BYTES, LOG  (opsional: APKSWIFT_EMAIL, AUTH_BASE, FS_BASE)
+// Env: APKSWIFT_PASSWORD, VER, URL, SIZE_BYTES, LOG  (opsional: APKSWIFT_EMAIL, ICON_PATH, AUTH_BASE, FS_BASE)
+import { readFileSync } from "node:fs";
 const API_KEY = "AIzaSyAkIQW8CF8CbtGU04XWYCatJDCjvn6oZDI";   // kunci web publik ApkSwift (sama dengan di situsnya)
 const PROJECT = "apkswift-4ea9e";
 const ID = "id.cookscale.app";
@@ -26,6 +27,10 @@ const dec = (v) => {
   if ("mapValue" in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)]));
   return null;
 };
+// Logo aplikasi (app/logo.png, 144x144) ikut diunggah sebagai data URI, sama seperti ikon dari halaman developer.
+const iconPath = process.env.ICON_PATH || "app/logo.png";
+let ICON = "";
+try { ICON = "data:image/png;base64," + readFileSync(iconPath).toString("base64"); } catch { console.log("::warning::Logo " + iconPath + " tidak ditemukan, ikon tidak diubah"); }
 const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB");
 
 const SITE = "https://apkswift.web.app";   // kunci web dibatasi ke situs ApkSwift, jadi kirim asal yang sama seperti di skrip build situsnya
@@ -55,12 +60,12 @@ const entry = {
 const versions = [entry, ...((old && old.versions) || []).filter((x) => x.v !== VER)].slice(0, 50);
 
 let r;
-if (old) {   // dokumen sudah ada: ubah hanya versi dan waktu
-  r = await call(docUrl + "?updateMask.fieldPaths=versions&updateMask.fieldPaths=updated", {
-    method: "PATCH", headers: H, body: JSON.stringify({ fields: { versions: enc(versions), updated: enc(Date.now()) } }),
+if (old) {   // dokumen sudah ada: ubah hanya versi, waktu, dan logo
+  r = await call(docUrl + "?updateMask.fieldPaths=versions&updateMask.fieldPaths=updated" + (ICON ? "&updateMask.fieldPaths=icon" : ""), {
+    method: "PATCH", headers: H, body: JSON.stringify({ fields: { versions: enc(versions), updated: enc(Date.now()), ...(ICON ? { icon: enc(ICON) } : {}) } }),
   });
 } else {     // belum ada: buat dengan data dasar (nama, deskripsi, ikon bisa diubah dari halaman developer)
-  const fields = { name: "CookScale", pkg: ID, cat: "Alat", icon: "",
+  const fields = { name: "CookScale", pkg: ID, cat: "Alat", icon: ICON,
     desc: "Aplikasi pendamping timbangan dapur CookScale: lihat berat, catat bahan, dan atur target takaran.", versions, updated: Date.now() };
   r = await call(docUrl, { method: "PATCH", headers: H, body: JSON.stringify({ fields: Object.fromEntries(Object.entries(fields).map(([k, x]) => [k, enc(x)])) }) });
 }
